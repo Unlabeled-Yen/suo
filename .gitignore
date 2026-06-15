@@ -1,0 +1,7 @@
+/target
+/dist
+packaging/icon.iconset/
+**/*.rs.bk
+*.bin
+models/
+.DS_Store

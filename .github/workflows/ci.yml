@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # whisper.cpp 透過 whisper-rs 編譯，需要 cmake（runner 多半已內建，保險起見裝）
+      - name: Install cmake (macOS)
+        if: runner.os == 'macOS'
+        run: brew install cmake || true
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Test (engine + conversion units)
+        run: cargo test --release
+
+      - name: Package macOS .app
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x packaging/package-macos.sh
+          ./packaging/package-macos.sh
+          tar -czf Suo-macos.tar.gz -C dist Suo.app
+
+      - name: Upload macOS artifact
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Suo-macos
+          path: Suo-macos.tar.gz
+
+      - name: Upload Windows binary
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Suo-windows
+          path: target/release/suo-app.exe

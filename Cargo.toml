@@ -1,0 +1,30 @@
+[package]
+name = "suo"
+version = "0.1.0"
+edition = "2021"
+description = "梭 — zero-friction voice input. Speak; it types into any app."
+license = "MIT"
+
+[dependencies]
+cpal = "0.18"
+enigo = "0.6"
+anyhow = "1"
+whisper-rs = "0.16"
+hound = "3.5.1"
+tray-icon = "0.24.1"
+global-hotkey = "0.8.0"
+tao = "0.35.3"
+dirs = "6.0.0"
+ureq = "3.3.0"
+sha2 = "0.11.0"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+zhconv = "0.4.1"
+
+# macOS：開 Metal GPU 加速
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
+
+[profile.release]
+opt-level = 3
+lto = true
