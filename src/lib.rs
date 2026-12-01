@@ -5,4 +5,5 @@ pub mod convert;
 pub mod engine;
 pub mod inject;
 pub mod model;
+pub mod polish;
 pub mod whisper;

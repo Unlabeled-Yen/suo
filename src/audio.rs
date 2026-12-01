@@ -128,6 +128,20 @@ impl Recorder {
         let raw = self.shared.samples.lock().unwrap().clone();
         resample_to_16k(&raw, self.shared.in_rate)
     }
+
+    /// 增量用：取 raw[from..] 重採樣成 16k，回傳 (16k samples, 新的 raw 結束位置)。
+    /// 下次傳回傳的結束位置當 from，就只會拿到新講的那一段。
+    pub fn snapshot_16k_from(&self, from: usize) -> (Vec<f32>, usize) {
+        let guard = self.shared.samples.lock().unwrap();
+        let end = guard.len();
+        let slice: Vec<f32> = if from < end {
+            guard[from..end].to_vec()
+        } else {
+            Vec::new()
+        };
+        drop(guard);
+        (resample_to_16k(&slice, self.shared.in_rate), end)
+    }
 }
 
 /// 單發：錄到「講過話之後」靜音超過 silence_ms。回傳 16k mono。

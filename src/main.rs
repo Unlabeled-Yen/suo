@@ -32,21 +32,25 @@ fn main() -> Result<()> {
 
     eprintln!("梭 · 載入模型: {}", model_path.display());
     let t0 = std::time::Instant::now();
-    let transcriber = whisper::Transcriber::new(&model_path.to_string_lossy())?;
+    let transcriber = whisper::Transcriber::new(&model_path.to_string_lossy(), &cfg.glossary)?;
     eprintln!("模型載入完成 ({} ms)", t0.elapsed().as_millis());
 
     // --smart：跑智慧送出引擎（停頓偵測 + 觸發詞「送出」 + 靜音保險）
     if args.iter().any(|a| a == "--smart") {
         eprintln!("\n🎤 智慧送出模式：講話，說「送出」即送，或靜音 4 秒自動送…");
         let stop = std::sync::atomic::AtomicBool::new(false);
-        let text = engine::run_once(&transcriber, &cfg, &|s| eprintln!("  [{s:?}]"), &stop)?;
+        let text = engine::run_once(&transcriber, &cfg, &|s| eprintln!("  [{s:?}]"), &stop, cfg.polish_for_ai)?;
         match text {
-            Some(t) => {
+            Some((mut t, via_trigger)) => {
+                if cfg.polish_for_ai {
+                    eprintln!("  [整理給 AI…]");
+                    t = suo::polish::polish_for_ai(&t, &cfg).unwrap_or(t);
+                }
                 println!("📝 {t}");
                 if do_inject && !t.is_empty() {
                     eprintln!("3 秒後注入，快切到目標 app…");
                     std::thread::sleep(Duration::from_secs(3));
-                    inject::inject(&t, cfg.auto_enter)?;
+                    inject::inject(&t, cfg.should_enter(via_trigger))?;
                     eprintln!("已注入。");
                 }
             }
@@ -86,7 +90,7 @@ fn main() -> Result<()> {
     if do_inject && !text.is_empty() {
         eprintln!("\n3 秒後注入到目前 focus 的 app，快切過去…");
         std::thread::sleep(Duration::from_secs(3));
-        inject::inject(&text, cfg.auto_enter)?;
+        inject::inject(&text, cfg.should_enter(false))?;
         eprintln!("已注入。");
     }
 

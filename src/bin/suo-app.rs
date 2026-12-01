@@ -23,7 +23,7 @@ use suo::engine::{self, State};
 use suo::{inject, model, whisper::Transcriber};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem},
     Icon, TrayIconBuilder,
 };
 
@@ -78,15 +78,31 @@ fn main() {
     })
     .expect("取得模型失敗");
     eprintln!("梭 · 載入模型: {}", model.display());
-    let transcriber = Arc::new(Transcriber::new(&model.to_string_lossy()).expect("載入模型失敗"));
+    let transcriber = Arc::new(Transcriber::new(&model.to_string_lossy(), &cfg.glossary).expect("載入模型失敗"));
     eprintln!("就緒。按 Cmd+Shift+Space 開始。");
 
-    // 事件迴圈
-    let event_loop = EventLoopBuilder::new().build();
+    // 事件迴圈。macOS：設 Accessory → 不進 Dock（像 Hammerspoon，純選單列 app）
+    #[allow(unused_mut)]
+    let mut event_loop = EventLoopBuilder::new().build();
+    #[cfg(target_os = "macos")]
+    {
+        use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS};
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    }
+
+    // 「整理給 AI」執行期開關（從 config 初始化，選單可切，持久化回 config.json）
+    let polish_enabled = Arc::new(AtomicBool::new(cfg.polish_for_ai));
 
     // 系統列
     let menu = Menu::new();
+    let polish_item = CheckMenuItem::new(
+        "整理給 AI（去冗餘＋結構化）",
+        true,
+        polish_enabled.load(Ordering::Relaxed),
+        None,
+    );
     let quit_item = MenuItem::new("結束 Suo", true, None);
+    menu.append(&polish_item).unwrap();
     menu.append(&quit_item).unwrap();
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu))
@@ -108,6 +124,7 @@ fn main() {
     let active = Arc::new(AtomicBool::new(false));
     let force_stop = Arc::new(AtomicBool::new(false));
     let quit_id = quit_item.id().clone();
+    let polish_id = polish_item.id().clone();
 
     event_loop.run(move |_event, _window, control_flow| {
         *control_flow = ControlFlow::WaitUntil(
@@ -119,6 +136,12 @@ fn main() {
             if ev.id == quit_id {
                 *control_flow = ControlFlow::Exit;
                 return;
+            }
+            if ev.id == polish_id {
+                let now = !polish_enabled.load(Ordering::Relaxed);
+                polish_enabled.store(now, Ordering::Relaxed);
+                polish_item.set_checked(now);
+                Config::persist_polish(now);
             }
         }
 
@@ -137,13 +160,21 @@ fn main() {
                     let fs = force_stop.clone();
                     let act = active.clone();
                     let cfg = cfg.clone();
+                    let polish = polish_enabled.load(Ordering::Relaxed);
                     std::thread::spawn(move || {
                         let on_state = |s: State| {
                             let _ = tx.send(Msg::State(s));
                         };
-                        match engine::run_once(&tr, &cfg, &on_state, &fs) {
-                            Ok(Some(text)) => {
-                                let _ = inject::inject(&text, cfg.auto_enter);
+                        // 增量轉譯綁定 polish：開整理時才走增量（長錄不卡，接縫由 polish 抹平）
+                        match engine::run_once(&tr, &cfg, &on_state, &fs, polish) {
+                            Ok(Some((mut text, via_trigger))) => {
+                                // 「整理給 AI」：注入前先過 LLM（黃點期間）
+                                if polish {
+                                    let _ = tx.send(Msg::State(State::Transcribing));
+                                    text = suo::polish::polish_for_ai(&text, &cfg).unwrap_or(text);
+                                }
+                                // 只有說了「送出」才按 Enter；靜音自動結束只填字
+                                let _ = inject::inject(&text, cfg.should_enter(via_trigger));
                             }
                             Ok(None) => {}
                             Err(e) => eprintln!("[engine] {e}"),
